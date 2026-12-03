@@ -59,7 +59,7 @@ Which response works with which model:
 | `Gyrokinetic()` | J₀², no harmonics (slab ITG/ETG); EM: p = 0 exactly, polarisation and E×B to lowest order in ω/Ω | ✓ | ✓ | ✓ |
 | `Boltzmann()` | adiabatic, δn = −qNφ/T; EM: the ζ → 0 limit of `DriftKinetic`, δn = −qNψ/T (E∥ = −ik∥ψ) | ✓ | ✓ (k∥ ≠ 0) | ✓ |
 | `Cold()` | cold fluid (Stix S, D, P); E×B density-gradient drive, no κT | ✓ | ✓ | ✓ |
-| `DriftKinetic(; polarization = false)` | no Larmor radius: p = 0 at Γ₀ = 1; EM the m → 0 limit of the hot tensor | ✓ | ✓ | ✓ |
+| `DriftKinetic(; polarization = false, polarization_form = :current, mirror = true)` | no Larmor radius: p = 0 at Γ₀ = 1; EM the m → 0 limit of the hot tensor. `polarization = w` (real weight; `true` = 1); `polarization_form = :density` keeps only the polarisation density (longitudinal current w N m k k⊥ᵀ/k², the identity form of hybrid solvers); `mirror = false` is T⊥ = 0 (no μ∇∥B force, no perpendicular pressure: M_yy = M_yz = 0) | ✓ | ✓ | ✓ |
 
 Field equations: `Quasineutrality()` and `Poisson(lambda2 = (λ_D/ρ_i)²)` are electrostatic, local and
 radial. `Darwin(beta)` and `Maxwell(beta, lambda2)` are electromagnetic and local only. A combination
@@ -113,6 +113,9 @@ D = dispersion_matrix(em, ω, k)                        # 3×3 𝒟, with 𝒟 �
 
 - `Darwin(beta)` is quasineutral Darwin: there is no vacuum term, and the longitudinal part is quasineutrality.
 - `Maxwell(beta, lambda2 = (v_A/c)²)` adds the vacuum term; its longitudinal part is Poisson.
+- `DarwinLimiter(beta, dstar2, components = :B)` is `Darwin` with the compressional-wave limiter of an explicit-E⊥
+  field update in Faraday's law, (1 + d*² L) B = k × E/ω, on all of B (`:B`) or on B_z only (`:Bz`), d*² = v_A²/ω_max².
+  It caps only the magnetic part of the compressional wave: ω² = k⊥²v_A²/(1 + k⊥²d*²) + (electron pressure term).
 - 𝒟 = Σ_s χ_s − (2/β)(k²/ω²)(I − k̂k̂) (+ vacuum) in units of ω_pi²/Ω_i², and `dispersion` returns det(ω²𝒟).
 - `dispersion` is a scalar of arbitrary size: only its zeros mean anything. All the solvers above apply
   to it.
@@ -268,7 +271,7 @@ src/special.jl     plasma Z function, Γ_p = I_p e^{-x}
 src/types.jl       Wavevector, abstract types
 src/responses.jl   GordeyevSeries, Gyrokinetic, Boltzmann, GordeyevIntegral, Cold, DriftKinetic
 src/species.jl     Species, Model, charge_response, susceptibility, with_gradients
-src/fields.jl      Quasineutrality, Poisson, Darwin, Maxwell, dispersion, dispersion_matrix
+src/fields.jl      Quasineutrality, Poisson, Darwin, DarwinLimiter, Maxwell, dispersion, dispersion_matrix
 src/solve.jl       root finders and gradient scans
 src/radial.jl      profile species, radial grid and operator, eigenmode solvers
 test/runtests.jl   tests

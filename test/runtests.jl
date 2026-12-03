@@ -859,3 +859,73 @@ end
     @test abs(rN[3].ω - rN[2].ω) < 1e-6 * abs(rN[3].ω)
     @test abs(rN[3].ω - rN[2].ω) < 1e-3 * abs(rN[2].ω - rN[1].ω)
 end
+
+@testset "DriftKinetic: T⊥ = 0 (mirror = false) and polarisation density" begin
+    μ, β = 0.01, 0.5
+    k = Wavevector(0.4, 0.3, 0.2)
+    el(; kw...) = Species(q = -1, m = μ, T = 0.3, response = DriftKinetic(; kw...))
+    # T⊥ = 0: no δB∥ coupling (species frame), the rest unchanged; identical without k⊥
+    M0, M1 = KD.susceptibility_T(DriftKinetic(mirror = false), 0.3 + 0.02im, k), KD.susceptibility_T(DriftKinetic(), 0.3 + 0.02im, k)
+    @test M0[1][2, 2] == 0 && M0[1][2, 3] == 0 && M0[1][3, 2] == 0 && all(iszero, M0[2][2, :])
+    @test M0[1][3, 3] == M1[1][3, 3] && M0[1][1, 2] == M1[1][1, 2]
+    kz = Wavevector(0.0, 0.0, 0.2)
+    @test susceptibility(el(mirror = false), 0.3 + 0.02im, kz) == susceptibility(el(), 0.3 + 0.02im, kz)
+    @test charge_response(el(mirror = false), 0.3 + 0.02im, k) == charge_response(el(), 0.3 + 0.02im, k)
+    # polarisation weight and form: w = 0 is no polarisation; both forms carry the same charge (k̂ᵀχk̂)
+    @test susceptibility(el(polarization = 0.0, polarization_form = :density), 0.3, k) == susceptibility(el(), 0.3, k)
+    kv = [k.kx, k.ky, k.kz] / sqrt(k.kx^2 + k.ky^2 + k.kz^2)
+    χc, χd = susceptibility(el(polarization = 0.7), 0.3, k), susceptibility(el(polarization = 0.7, polarization_form = :density), 0.3, k)
+    @test kv' * χc * kv ≈ kv' * χd * kv rtol = 1e-14
+    @test DriftKinetic(polarization = true).polarization == 1.0
+    @test_throws ArgumentError DriftKinetic(polarization_form = :charge)
+    # Closed form: cold ions, cold T⊥ = 0 drift electrons with polarisation density w (the identity form of the bslLD
+    # charge-form solver): σ = (-iω - R)⁻¹ - R + i/(ωμ) ẑẑ - iω w μ k k⊥ᵀ/k², D = (2/β) i K K/ω - σ = iω 𝒟
+    for (kp, kz, w) in ((2.0, 0.5, 1.0), (1.0, 1.0, 0.3), (2.0, 0.0, 1.0))
+        κ = [kp, 0.0, kz]
+        K = [0 -κ[3] κ[2]; κ[3] 0 -κ[1]; -κ[2] κ[1] 0]
+        R = ComplexF64[0 1 0; -1 0 0; 0 0 0]
+        m = Model((Species(response = Cold()),
+                   Species(q = -1, m = μ, T = 1e-12, response = DriftKinetic(polarization = w, polarization_form = :density, mirror = false))),
+                  Darwin(beta = β))
+        for ω in (0.37 + 0.0im, 1.7 + 0.1im)
+            σ = inv(-im * ω * Diagonal(ones(3)) - R) - R + Diagonal([0, 0, im / (ω * μ)]) - im * ω * w * μ * κ * [kp, 0.0, 0.0]' / sum(abs2, κ)
+            D = (2 / β) * im * K * K / ω - σ
+            @test dispersion_matrix(m, ω, Wavevector(kp, 0.0, kz)) ≈ D / (im * ω) rtol = 1e-8   # thermal O(k∥²v_t²/ω²)
+        end
+    end
+end
+
+@testset "DarwinLimiter: compressional-wave limiter in Faraday's law" begin
+    μ, β = 1 / 3670.48, 0.1
+    ion = Species(response = Cold())
+    ele = Species(q = -1, m = μ, κn = -0.045, response = DriftKinetic())
+    k, ω = Wavevector(0.4, 3.0, 0.01), 7.0 + 0.1im
+    lim(d2, c) = Model((ion, ele), DarwinLimiter(beta = β, dstar2 = d2, components = c))
+    D0 = dispersion_matrix(Model((ion, ele), Darwin(beta = β)), ω, k)
+    for c in (:B, :Bz)
+        @test dispersion_matrix(lim(0.0, c), ω, k) ≈ D0 rtol = 1e-13                 # d* = 0: Darwin
+        kh = [k.kx, k.ky, k.kz] / sqrt(k.kx^2 + k.ky^2 + k.kz^2)
+        @test kh' * dispersion_matrix(lim(0.5, c), ω, k) ≈ kh' * D0 rtol = 1e-13     # quasineutrality unchanged
+    end
+    @test_throws ArgumentError DarwinLimiter(beta = β, dstar2 = 0.1, components = :E)
+    # compressional wave (k∥ = 0, no gradient): only the magnetic part is limited, warm DK electrons keep 2k⊥²;
+    # both components agree there (B⊥ is limited by 1 + d*²k∥² only)
+    el0 = Species(q = -1, m = μ, response = DriftKinetic())
+    d2 = (2μ / β) / (1 + μ)
+    for kp in (1.0, 10.0, 100.0), c in (:B, :Bz)
+        pred = sqrt(kp^2 * (2 / β) / (1 + kp^2 * d2) + 2kp^2)
+        ω1, ok = find_root(Model((ion, el0), DarwinLimiter(beta = β, dstar2 = d2, components = c)), Wavevector(ky = kp), complex(pred);
+                           δ = 1e-4pred, maxstep = 0.1pred)
+        @test ok
+        @test ω1 ≈ pred rtol = 1e-10
+    end
+    # cold electrons: the cap of the polarisation density of weight w = 1 at the same d*², ω² = k²v_A²/(1 + k²d*²)
+    elc = Species(q = -1, m = μ, T = 1e-12, response = DriftKinetic())
+    for kp in (5.0, 50.0)
+        pred = sqrt(kp^2 * (2 / β) / (1 + kp^2 * d2))
+        ω1, ok = find_root(Model((ion, elc), DarwinLimiter(beta = β, dstar2 = d2)), Wavevector(ky = kp, kz = 1e-6), complex(pred);
+                           δ = 1e-4pred, maxstep = 0.1pred)
+        @test ok
+        @test ω1 ≈ pred rtol = 0.05                                             # cold-ion response, O(1/ω²)
+    end
+end

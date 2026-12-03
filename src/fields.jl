@@ -51,6 +51,29 @@ struct Maxwell{T<:Real} <: AbstractEMField
 end
 Maxwell(; beta, lambda2) = Maxwell(promote(float(beta), float(lambda2))...)
 
+"""
+    DarwinLimiter(; beta, dstar2, components = :B)
+
+`Darwin` with the compressional-wave limiter of an explicit-E⊥ field update: artificial perpendicular electron
+inertia in Faraday's law, `d⋆² = v_A²/ω_max²` (in ρ_i²). The particles see the unfiltered E. In Fourier space
+`(1 + d⋆² L) B = k × E/ω`, with
+- `components = :Bz`: `L = k⊥²` on `B_z` only, `(1 − d⋆²∇⊥²) ∂_t B_z = −(∇×E)_z`;
+- `components = :B`: `L B = −k × Π⊥(k × B)`, i.e. `∂_t B = −∇×(E + μ₀d⋆² ∂_t J⊥)` with `μ₀J = ∇×B`.
+The cold compressional wave becomes `ω² = k⊥²v_A²/(1 + k⊥²d⋆²)`; `d⋆² = w d_e²/(1 + wμ)` (`d_e² = 2μ/β`) gives the
+cap of a polarisation density of weight w. Only the magnetic part is limited: with warm electrons ω² keeps a k⊥²
+pressure term. The longitudinal row (quasineutrality) is that of `Darwin`.
+"""
+struct DarwinLimiter{T<:Real} <: AbstractEMField
+    beta::T
+    dstar2::T
+    components::Symbol
+    function DarwinLimiter(beta::T, dstar2::T, components::Symbol) where {T<:Real}
+        components in (:B, :Bz) || throw(ArgumentError("components must be :B or :Bz, got :$components"))
+        return new{T}(beta, dstar2, components)
+    end
+end
+DarwinLimiter(; beta, dstar2, components = :B) = DarwinLimiter(promote(float(beta), float(dstar2))..., components)
+
 _vacuum(::Darwin) = 0.0
 _vacuum(f::Maxwell) = f.lambda2
 
@@ -66,6 +89,17 @@ function dispersion_matrix(m::Model{<:Tuple,<:AbstractEMField}, ω, k::Wavevecto
     PT = one(SMatrix{3,3,Float64}) - kv * kv' / k2
     χ = sum(s -> susceptibility(s, ω, k), m.species)
     return χ - (2 / m.field.beta) * (k2 / ω^2) * PT + _vacuum(m.field) * I
+end
+
+# Darwin's Ampère law i k × B = μ₀J with the limited Faraday law B = (1 + d*² L)⁻¹ k × E/ω: the term
+# −(2/β)(k²/ω²)P_T = (2/β) K K/ω² becomes (2/β) K (1 + d*² L)⁻¹ K/ω², K = [k×].
+function dispersion_matrix(m::Model{<:Tuple,<:DarwinLimiter}, ω, k::Wavevector)
+    f = m.field
+    K = @SMatrix [0 -k.kz k.ky; k.kz 0 -k.kx; -k.ky k.kx 0]
+    L = f.components === :Bz ? SMatrix{3,3}(Diagonal(SVector(0, 0, kperp(k)^2))) :
+        -K * SMatrix{3,3}(Diagonal(SVector(1, 1, 0))) * K
+    χ = sum(s -> susceptibility(s, ω, k), m.species)
+    return χ + (2 / f.beta) / ω^2 * K * ((I + f.dstar2 * L) \ K)
 end
 
 """
