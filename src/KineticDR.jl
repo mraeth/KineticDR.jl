@@ -30,7 +30,7 @@ export gordeyev, susceptibility, susceptibility_T
 export Species, Model, nonadiabatic_response, charge_response, with_gradients
 export cyclotron_frequency, thermal_speed, thermal_gyroradius
 export AbstractFieldEquation, Quasineutrality, Poisson, residual, dispersion
-export AbstractEMField, Darwin, Maxwell, dispersion_matrix
+export AbstractEMField, Darwin, DarwinLimiter, Maxwell, dispersion_matrix
 export plasma_Z, Gamma_p, dGamma_p
 export muller, find_root, find_modes, track_branch, count_roots, gradient_coefficients,
        neutral_gradients, harmonic_root, critical_kappaT

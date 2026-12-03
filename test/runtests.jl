@@ -894,3 +894,38 @@ end
         end
     end
 end
+
+@testset "DarwinLimiter: compressional-wave limiter in Faraday's law" begin
+    μ, β = 1 / 3670.48, 0.1
+    ion = Species(response = Cold())
+    ele = Species(q = -1, m = μ, κn = -0.045, response = DriftKinetic())
+    k, ω = Wavevector(0.4, 3.0, 0.01), 7.0 + 0.1im
+    lim(d2, c) = Model((ion, ele), DarwinLimiter(beta = β, dstar2 = d2, components = c))
+    D0 = dispersion_matrix(Model((ion, ele), Darwin(beta = β)), ω, k)
+    for c in (:B, :Bz)
+        @test dispersion_matrix(lim(0.0, c), ω, k) ≈ D0 rtol = 1e-13                 # d* = 0: Darwin
+        kh = [k.kx, k.ky, k.kz] / sqrt(k.kx^2 + k.ky^2 + k.kz^2)
+        @test kh' * dispersion_matrix(lim(0.5, c), ω, k) ≈ kh' * D0 rtol = 1e-13     # quasineutrality unchanged
+    end
+    @test_throws ArgumentError DarwinLimiter(beta = β, dstar2 = 0.1, components = :E)
+    # compressional wave (k∥ = 0, no gradient): only the magnetic part is limited, warm DK electrons keep 2k⊥²;
+    # both components agree there (B⊥ is limited by 1 + d*²k∥² only)
+    el0 = Species(q = -1, m = μ, response = DriftKinetic())
+    d2 = (2μ / β) / (1 + μ)
+    for kp in (1.0, 10.0, 100.0), c in (:B, :Bz)
+        pred = sqrt(kp^2 * (2 / β) / (1 + kp^2 * d2) + 2kp^2)
+        ω1, ok = find_root(Model((ion, el0), DarwinLimiter(beta = β, dstar2 = d2, components = c)), Wavevector(ky = kp), complex(pred);
+                           δ = 1e-4pred, maxstep = 0.1pred)
+        @test ok
+        @test ω1 ≈ pred rtol = 1e-10
+    end
+    # cold electrons: the cap of the polarisation density of weight w = 1 at the same d*², ω² = k²v_A²/(1 + k²d*²)
+    elc = Species(q = -1, m = μ, T = 1e-12, response = DriftKinetic())
+    for kp in (5.0, 50.0)
+        pred = sqrt(kp^2 * (2 / β) / (1 + kp^2 * d2))
+        ω1, ok = find_root(Model((ion, elc), DarwinLimiter(beta = β, dstar2 = d2)), Wavevector(ky = kp, kz = 1e-6), complex(pred);
+                           δ = 1e-4pred, maxstep = 0.1pred)
+        @test ok
+        @test ω1 ≈ pred rtol = 0.05                                             # cold-ion response, O(1/ω²)
+    end
+end
